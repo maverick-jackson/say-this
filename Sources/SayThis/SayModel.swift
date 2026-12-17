@@ -1,0 +1,224 @@
+import Foundation
+import SayCore
+
+/// Pause (seconds) with no edits before preview mode speaks a stable phrase.
+let previewPauseSeconds = 0.6
+let sampleText = "This is a sample of the selected voice."
+
+private final class ConfigBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = CloudConfig()
+    func get() -> CloudConfig { lock.lock(); defer { lock.unlock() }; return value }
+    func set(_ v: CloudConfig) { lock.lock(); value = v; lock.unlock() }
+}
+
+private enum Command {
+    case say(String, Route)
+    case stop
+    case mute(Bool)
+}
+
+final class SayModel: ObservableObject {
+    private let defaults = SayDefaults()
+    private let keyStore = KeychainSecretStore(backend: SecItemBackend())
+    private let box = ConfigBox()
+    private let localSpeaker = LocalSpeakerAV()
+    private let commands: AsyncStream<Command>.Continuation
+    private var chunker = PhraseChunker()
+    private var pauseTimer: DispatchWorkItem?
+    private var burstStart: Date?
+    private var cachedKey: String?
+
+    @Published var text = "" {
+        didSet { if text != oldValue { textChanged() } }
+    }
+    @Published var preview = false {
+        didSet { if !preview { pauseTimer?.cancel() } }
+    }
+    @Published var muted = false {
+        didSet {
+            commands.yield(.mute(muted))
+            if muted { pauseTimer?.cancel(); chunker.skip(text) }
+        }
+    }
+    @Published var speaking = false
+    @Published var lastLatencyMs: Int?
+    @Published var notice: String?
+
+    @Published var voices: [VoiceInfo] = []
+    /// Empty string means automatic (best installed Enhanced/Premium, else system default).
+    @Published var localVoiceID: String = "" {
+        didSet { applyLocalVoice() }
+    }
+    @Published private(set) var cloudEnabled = false
+    @Published var cloudVoice: String = XAISource.defaultVoice {
+        didSet { defaults.cloudVoice = cloudVoice; updateBox() }
+    }
+    @Published private(set) var hasKey = false
+    @Published var keyMessage = ""
+
+    init() {
+        var cont: AsyncStream<Command>.Continuation!
+        let stream = AsyncStream<Command> { cont = $0 }
+        commands = cont
+        let box = self.box
+        let coordinator = SpeechCoordinator(
+            local: localSpeaker,
+            sink: PCMPlayer(),
+            source: XAISource(),
+            config: { box.get() },
+            onEvent: { [weak self] e in DispatchQueue.main.async { self?.handle(e) } }
+        )
+        Task {
+            for await c in stream {
+                switch c {
+                case .say(let t, let r): await coordinator.enqueue(t, route: r)
+                case .stop: await coordinator.stop()
+                case .mute(let m): await coordinator.setMuted(m)
+                }
+            }
+        }
+        reloadVoices()
+        localVoiceID = defaults.localVoiceID ?? ""
+        cloudVoice = defaults.cloudVoice
+        applyLocalVoice()
+        if defaults.cloudEnabled {
+            do {
+                cachedKey = try keyStore.get()
+                hasKey = cachedKey != nil
+                cloudEnabled = hasKey
+            } catch let e as SecretStoreError {
+                notice = "Cloud voice off: \(e.message)"
+            } catch {
+                notice = "Cloud voice off: Keychain unavailable."
+            }
+            if !cloudEnabled { defaults.cloudEnabled = false }
+        }
+        updateBox()
+    }
+
+    // MARK: speaking
+
+    func submit() {
+        pauseTimer?.cancel()
+        for p in chunker.flush(text) { say(p) }
+        text = ""
+    }
+
+    func stop() {
+        pauseTimer?.cancel()
+        chunker.skip(text)
+        commands.yield(.stop)
+    }
+
+    private func say(_ phrase: String, route: Route = .auto) {
+        notice = nil
+        if burstStart == nil { burstStart = Date() }
+        speaking = true
+        commands.yield(.say(phrase, route))
+    }
+
+    private func textChanged() {
+        guard preview else { return }
+        for p in chunker.update(text) { say(p) }
+        pauseTimer?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self, self.preview else { return }
+            for p in self.chunker.stable(self.text) { self.say(p) }
+        }
+        pauseTimer = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + previewPauseSeconds, execute: item)
+    }
+
+    private func handle(_ e: SpeechEvent) {
+        switch e {
+        case .audioStarted:
+            if let s = burstStart {
+                lastLatencyMs = Int(Date().timeIntervalSince(s) * 1000)
+                burstStart = nil
+            }
+        case .idle:
+            speaking = false
+            burstStart = nil
+        case .cloudFellBack(let why):
+            notice = "Cloud voice failed (\(why)); used system voice."
+        case .cloudCutOff(let why):
+            notice = "Cloud voice cut off (\(why)); not repeated."
+        }
+    }
+
+    // MARK: voices
+
+    func reloadVoices() { voices = SystemVoices.installed() }
+
+    func playLocalSample() { say(sampleText, route: .localOnly) }
+
+    func playCloudSample() {
+        guard cloudEnabled else { return }
+        say(sampleText)
+    }
+
+    private func applyLocalVoice() {
+        defaults.localVoiceID = localVoiceID.isEmpty ? nil : localVoiceID
+        let auto = VoiceCatalog.bestDefault(voices, languageCode: SystemVoices.languageCode)?.id
+        let id = localVoiceID.isEmpty ? auto : localVoiceID
+        DispatchQueue.main.async { self.localSpeaker.voiceID = id }
+    }
+
+    // MARK: cloud (opt-in, bring your own key)
+
+    func refreshKeyState() {
+        do {
+            cachedKey = try keyStore.get()
+            hasKey = cachedKey != nil
+            keyMessage = hasKey ? "Key saved in your Keychain." : "No key saved."
+        } catch let e as SecretStoreError {
+            keyMessage = e.message
+        } catch {
+            keyMessage = "Keychain unavailable."
+        }
+        updateBox()
+    }
+
+    func saveKey(_ raw: String) {
+        do {
+            try keyStore.set(raw)
+            cachedKey = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            hasKey = true
+            keyMessage = "Saved to your Keychain."
+        } catch let e as SecretStoreError {
+            keyMessage = e.message
+        } catch {
+            keyMessage = "Keychain unavailable."
+        }
+        updateBox()
+    }
+
+    func removeKey() {
+        do {
+            try keyStore.delete()
+            cachedKey = nil
+            hasKey = false
+            setCloudEnabled(false)
+            keyMessage = "Key removed."
+        } catch let e as SecretStoreError {
+            keyMessage = e.message
+        } catch {
+            keyMessage = "Keychain unavailable."
+        }
+    }
+
+    func setCloudEnabled(_ on: Bool) {
+        if on && !hasKey {
+            keyMessage = "Save a key first."
+            return
+        }
+        cloudEnabled = on
+        defaults.cloudEnabled = on
+        updateBox()
+    }
+
+    private func updateBox() {
+        box.set(CloudConfig(enabled: cloudEnabled && hasKey, key: cachedKey, voice: cloudVoice))
+    }
+}
