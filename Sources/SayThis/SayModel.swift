@@ -51,7 +51,7 @@ final class SayModel: ObservableObject {
         didSet { applyLocalVoice() }
     }
     @Published private(set) var cloudEnabled = false
-    @Published var cloudVoice: String = XAISource.defaultVoice {
+    @Published var cloudVoice: String = OpenAISource.defaultVoice {
         didSet { defaults.cloudVoice = cloudVoice; updateBox() }
     }
     @Published private(set) var hasKey = false
@@ -65,7 +65,7 @@ final class SayModel: ObservableObject {
         let coordinator = SpeechCoordinator(
             local: localSpeaker,
             sink: PCMPlayer(),
-            source: XAISource(),
+            source: OpenAISource(),
             config: { box.get() },
             onEvent: { [weak self] e in DispatchQueue.main.async { self?.handle(e) } }
         )

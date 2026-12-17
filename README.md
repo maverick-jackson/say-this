@@ -4,7 +4,7 @@
 
 Say This is a small menubar app for macOS. It gives you a floating text box: type or paste something, press Return, and your Mac says it out loud. The box is a plain text field, so tools like Skydive can click into it, type, and press Return to speak.
 
-Say This is an unofficial, independent project. It is not affiliated with, endorsed by, or sponsored by OpenAI, Skydive, Apple or xAI. Those names belong to their owners and are used here only to say what the app works with.
+Say This is an unofficial, independent project. It is not affiliated with, endorsed by, or sponsored by OpenAI, Skydive or Apple. (The optional cloud voice uses the OpenAI API with your own key, but this project is not an OpenAI product.) Those names belong to their owners and are used here only to say what the app works with.
 
 ## What it does
 
@@ -12,22 +12,23 @@ Say This is an unofficial, independent project. It is not affiliated with, endor
 - Optional Preview mode: speaks finished phrases as you type, plus a phrase you have stopped typing for a moment. Pressing Return does not repeat anything already spoken.
 - Stop and Mute buttons that cut audio right away.
 - Uses the voices already on your Mac. You can pick any installed voice and play a sample.
-- Optional cloud voice from xAI, using your own API key. Off by default.
+- Optional cloud voice from OpenAI, using your own API key. Off by default.
 
 ## Privacy
 
 - The default is the built-in macOS voice. It works offline and needs no account or key.
 - No telemetry, no analytics, no accounts. The app does not use the microphone, record the screen, or read other apps.
-- Cloud voice is opt-in. Only when you turn on "Send spoken text to xAI" is the text you choose to speak sent to xAI over HTTPS (after stripping control and invisible characters), together with the voice name. Nothing is sent while it is off or muted.
-- Your xAI key is entered in a secure field and stored in your macOS Keychain on this Mac only. It is not written to files or logs.
-- Cloud usage is billed by xAI to your own account. Check their pricing and your credit yourself.
+- Cloud voice is opt-in. Only when you turn on "Send spoken text to OpenAI" is the text you choose to speak sent to OpenAI over a secure WebSocket (after stripping control and invisible characters), together with the voice name and a short instruction to read it aloud word for word. No tools and no microphone audio are used. Nothing is sent while it is off or muted.
+- Your OpenAI key is entered in a secure field and stored in your macOS Keychain on this Mac only. It is not written to files or logs.
+- Cloud usage is billed by OpenAI to your own account. OpenAI lists `gpt-realtime-2.1-mini` at $20 per million audio output tokens and $0.60 per million text input tokens (check their pricing page, it can change). Actual cost depends on tokens used, so watch your usage page. The model is not available on the free tier.
+- The cloud voice is AI-generated, not a human voice. The app says so in Voice settings and shows "AI voice on" while it is enabled. OpenAI's usage policies ask you to tell anyone listening.
 - If the cloud voice fails before any audio plays, the built-in voice speaks the phrase instead. If it fails after audio has started, the phrase is not repeated.
 
 ## Download and open
 
-The prebuilt beta is in testing and is not publicly downloadable yet. These steps apply when it is released. Requires macOS 13 or later.
+The prebuilt beta is not publicly downloadable yet. Requires macOS 13 or later.
 
-1. Download the ZIP and `SHA256.txt` from the [Releases page](https://github.com/maverick-jackson/say-this/releases).
+1. Download the ZIP and `SHA256.txt` from this repository's Releases page.
 2. Check the file: in Terminal run `shasum -a 256 SayThis-*.zip` and compare the result with `SHA256.txt`. If they differ, do not open it.
 3. Unzip it and drag **Say This** into Applications.
 4. The app is **not notarized by Apple** (it has no paid Apple Developer ID behind it; it is only ad-hoc signed). macOS may block the first launch. If you trust the download:
@@ -42,14 +43,16 @@ The prebuilt beta is in testing and is not publicly downloadable yet. These step
 
 - **Voice settings** (button in the panel, or the menubar icon): choose an installed voice and press Play sample.
 - Better voices are free from Apple: System Settings > Accessibility > Spoken Content > System Voice > Manage Voices. Download an Enhanced or Premium voice, then press Refresh list in Say This. The app never downloads voices itself.
-- **Cloud voice (optional):** create your own key in your xAI console, paste it into Voice settings, save it, then turn on the cloud toggle. Use a key made just for this app.
+- **Cloud voice (optional):** create your own key in your OpenAI dashboard, paste it into Voice settings, save it, then turn on the cloud toggle. Best practice: make a separate project just for this app, give it a spend limit, and create a key inside that project. The key only needs permission to call models (the "Model capabilities: Request" permission); OpenAI documents no narrower Realtime-only restriction.
 - Shortcuts: Stop is Cmd+. and Mute is Shift+Cmd+M.
 
 ## Testing status
 
+Honest summary of what has and has not been checked:
+
 - Automated checks for the text chunking, request building, Keychain handling, cancellation and fallback logic pass on a Mac.
 - The release ZIP is a universal build (Apple silicon and Intel). It has been launched on Apple silicon only. **It has not been run on an Intel Mac.**
-- The xAI cloud voice has **not yet been tested live** with a real key. Audio quality, delay before speech, and whether xAI starts sending audio before the whole clip is ready are unknown. Do not rely on cloud voice timing.
+- The OpenAI cloud voice is tested only against a simulated server so far. It has **not been tested live** with a real key. Voice quality, delay before speech, and how closely the model reads your words verbatim are unknown, and OpenAI gives no guarantee it will not paraphrase. Do not rely on cloud voice timing or accuracy.
 - Skydive handoff to the text field has been confirmed to work by hand. It has not been tested across Skydive versions.
 
 ## Build from source (optional)
@@ -70,7 +73,7 @@ bash scripts/package.sh  # builds Say This.app and a ZIP with a checksum in dist
 ## Known limits
 
 - Unnotarized, so the first-launch approval above is needed.
-- Cloud voice is one provider (xAI) with one request per phrase. Phrases over 5,000 characters use the built-in voice.
+- Cloud voice is one provider (OpenAI Realtime, `gpt-realtime-2.1-mini`), with a fresh connection per phrase. Phrases over 1,000 characters use the built-in voice.
 - English-language UI only.
 
 ## License

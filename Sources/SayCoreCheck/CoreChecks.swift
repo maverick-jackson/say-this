@@ -114,39 +114,23 @@ func coreChecks() {
         checkTrue("keychain messages never contain key", !msgs.contains { $0.contains("sk-test") })
     }
 
-    // xAI request shape and privacy
+    // Shared cloud error mapping and privacy
     do {
-        let key = "xai-SECRET-KEY-VALUE"
-        let req = XAISource.makeRequest(text: "Hello \"world\"", key: key, voice: "eve")
-        let url = req.url!
-        check("https only", url.scheme, "https")
-        check("host", url.host, "api.grok.com")
-        check("path", url.path, "/v1/tts")
-        check("no query string", url.query, nil)
-        check("method", req.httpMethod, "POST")
-        check("auth header", req.value(forHTTPHeaderField: "Authorization"), "Bearer \(key)")
-        checkTrue("key not in URL", !url.absoluteString.contains(key))
-        let body = (try? JSONSerialization.jsonObject(with: req.httpBody ?? Data())) as? [String: Any] ?? [:]
-        check("body keys are only the documented fields", Set(body.keys), Set(["text", "voice_id", "language", "output_format"]))
-        check("body text", body["text"] as? String, "Hello \"world\"")
-        check("body voice", body["voice_id"] as? String, "eve")
-        check("body language", body["language"] as? String, "auto")
-        let fmt = body["output_format"] as? [String: Any] ?? [:]
-        check("pcm codec", fmt["codec"] as? String, "pcm")
-        check("24 kHz", fmt["sample_rate"] as? Int, 24000)
-        checkTrue("body never contains the key", !(String(data: req.httpBody ?? Data(), encoding: .utf8) ?? "").contains(key))
-        check("status 200 ok", XAISource.mapStatus(200), nil)
-        check("status 401", XAISource.mapStatus(401), .unauthorized)
-        check("status 403", XAISource.mapStatus(403), .unauthorized)
-        check("status 402", XAISource.mapStatus(402), .paymentRequired)
-        check("status 413", XAISource.mapStatus(413), .textTooLong)
-        check("status 429", XAISource.mapStatus(429), .rateLimited)
-        check("status 500", XAISource.mapStatus(500), .http(500))
+        let key = "sk-SECRET-KEY-VALUE"
+        check("status 200 ok", CloudError.fromStatus(200), nil)
+        check("status 401", CloudError.fromStatus(401), .unauthorized)
+        check("status 403", CloudError.fromStatus(403), .unauthorized)
+        check("status 402", CloudError.fromStatus(402), .paymentRequired)
+        check("status 429", CloudError.fromStatus(429), .rateLimited)
+        check("status 500", CloudError.fromStatus(500), .http(500))
         let cfg = CloudConfig(enabled: true, key: key)
         checkTrue("config description redacts key", !"\(cfg)".contains(key) && "\(cfg)".contains("<redacted>"))
         let errs: [CloudError] = [.unauthorized, .paymentRequired, .textTooLong, .rateLimited, .http(500), .timeout, .network, .badResponse, .emptyAudio]
         checkTrue("cloud error messages carry no key", !errs.contains { $0.message.contains(key) })
-        checkTrue("default voice is offered", XAISource.voices.contains { $0.id == XAISource.defaultVoice })
+        checkTrue("default voice is offered", OpenAISource.voices.contains { $0.id == OpenAISource.defaultVoice })
+        check("model", OpenAISource.model, "gpt-realtime-2.1-mini")
+        check("endpoint", OpenAISource.endpoint, "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini")
+        checkTrue("endpoint has no key", !OpenAISource.endpoint.contains("sk-"))
     }
 
     // Sanitizer
@@ -170,7 +154,7 @@ func coreChecks() {
         let ud = UserDefaults(suiteName: suite)!
         let d = SayDefaults(ud)
         check("cloud off by default", d.cloudEnabled, false)
-        check("default cloud voice", d.cloudVoice, "eve")
+        check("default cloud voice", d.cloudVoice, "marin")
         check("no local voice stored by default", d.localVoiceID, nil)
         check("default CloudConfig is off with no key", CloudConfig().enabled == false && CloudConfig().key == nil, true)
         d.cloudEnabled = true

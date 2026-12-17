@@ -4,6 +4,17 @@ public enum CloudError: Error, Equatable {
     case unauthorized, paymentRequired, textTooLong, rateLimited
     case http(Int), timeout, network, badResponse, emptyAudio
 
+    public static func fromStatus(_ code: Int) -> CloudError? {
+        switch code {
+        case 200..<300: return nil
+        case 401, 403: return .unauthorized
+        case 402: return .paymentRequired
+        case 413: return .textTooLong
+        case 429: return .rateLimited
+        default: return .http(code)
+        }
+    }
+
     /// Safe to show in UI: never contains the key or the spoken text.
     public var message: String {
         switch self {
@@ -31,7 +42,7 @@ public struct CloudConfig: CustomStringConvertible, Sendable {
     public var key: String?
     public var voice: String
 
-    public init(enabled: Bool = false, key: String? = nil, voice: String = XAISource.defaultVoice) {
+    public init(enabled: Bool = false, key: String? = nil, voice: String = OpenAISource.defaultVoice) {
         self.enabled = enabled
         self.key = key
         self.voice = voice
@@ -48,12 +59,12 @@ public struct SayDefaults {
     public init(_ d: UserDefaults = .standard) { self.d = d }
 
     public var cloudEnabled: Bool {
-        get { d.bool(forKey: "say.cloudEnabled") }
-        nonmutating set { d.set(newValue, forKey: "say.cloudEnabled") }
+        get { d.bool(forKey: "say.openaiCloudEnabled") }
+        nonmutating set { d.set(newValue, forKey: "say.openaiCloudEnabled") }
     }
     public var cloudVoice: String {
-        get { d.string(forKey: "say.xaiVoice") ?? XAISource.defaultVoice }
-        nonmutating set { d.set(newValue, forKey: "say.xaiVoice") }
+        get { d.string(forKey: "say.openaiVoice") ?? OpenAISource.defaultVoice }
+        nonmutating set { d.set(newValue, forKey: "say.openaiVoice") }
     }
     public var localVoiceID: String? {
         get { d.string(forKey: "say.localVoice") }
@@ -93,103 +104,5 @@ public enum TextSanitizer {
             out.append(u)
         }
         return String(out)
-    }
-}
-
-/// xAI text-to-speech, REST: POST https://api.grok.com/v1/tts
-/// Authorization: Bearer <key>. Body: text, voice_id, language, output_format {codec, sample_rate}.
-/// Docs: https://docs.grok.com/developers/model-capabilities/audio/text-to-speech
-/// (docs.x.ai redirects there). The docs do not promise chunked HTTP streaming for this
-/// endpoint, so first-audio latency must be measured; audio is played as bytes arrive.
-public struct XAISource: StreamingSource {
-    public static let defaultVoice = "eve"
-    /// Single base URL constant so it is a one-line change if the docs host differs.
-    public static let endpoint = "https://api.grok.com/v1/tts"
-    /// The API allows 60,000 characters; cap far lower to bound cost and latency.
-    public static let safeChars = 5000
-    public static let voices: [(id: String, label: String)] = [
-        ("eve", "Eve"), ("ara", "Ara"), ("leo", "Leo"),
-        ("rex", "Rex"), ("sal", "Sal"), ("luna", "Luna"),
-    ]
-
-    private let session: URLSession
-
-    public init(session: URLSession? = nil) {
-        if let s = session {
-            self.session = s
-        } else {
-            let c = URLSessionConfiguration.ephemeral
-            c.timeoutIntervalForRequest = 8
-            c.timeoutIntervalForResource = 30
-            c.waitsForConnectivity = false
-            c.urlCache = nil
-            c.httpCookieStorage = nil
-            self.session = URLSession(configuration: c)
-        }
-    }
-
-    private struct OutputFormat: Encodable {
-        let codec = "pcm"
-        let sample_rate = 24000
-    }
-
-    private struct Body: Encodable {
-        let text: String
-        let voice_id: String
-        let language = "auto"
-        let output_format = OutputFormat()
-    }
-
-    public static func makeRequest(text: String, key: String, voice: String) -> URLRequest {
-        var req = URLRequest(url: URL(string: endpoint)!)
-        req.httpMethod = "POST"
-        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONEncoder().encode(Body(text: text, voice_id: voice))
-        req.timeoutInterval = 8
-        return req
-    }
-
-    public static func mapStatus(_ code: Int) -> CloudError? {
-        switch code {
-        case 200..<300: return nil
-        case 401, 403: return .unauthorized
-        case 402: return .paymentRequired
-        case 413: return .textTooLong
-        case 429: return .rateLimited
-        default: return .http(code)
-        }
-    }
-
-    public func stream(text: String, key: String, voice: String) -> AsyncThrowingStream<Data, Error> {
-        let session = self.session
-        return AsyncThrowingStream { cont in
-            let task = Task {
-                do {
-                    let (bytes, resp) = try await session.bytes(for: Self.makeRequest(text: text, key: key, voice: voice))
-                    guard let http = resp as? HTTPURLResponse else { throw CloudError.badResponse }
-                    if let e = Self.mapStatus(http.statusCode) { throw e }
-                    var buf = Data()
-                    for try await b in bytes {
-                        buf.append(b)
-                        if buf.count >= 2048 {
-                            cont.yield(buf)
-                            buf.removeAll(keepingCapacity: true)
-                        }
-                    }
-                    if !buf.isEmpty { cont.yield(buf) }
-                    cont.finish()
-                } catch let e as CloudError {
-                    cont.finish(throwing: e)
-                } catch is CancellationError {
-                    cont.finish()
-                } catch let e as URLError {
-                    cont.finish(throwing: e.code == .timedOut ? CloudError.timeout : CloudError.network)
-                } catch {
-                    cont.finish(throwing: CloudError.network)
-                }
-            }
-            cont.onTermination = { _ in task.cancel() }
-        }
     }
 }

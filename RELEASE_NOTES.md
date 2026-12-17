@@ -1,6 +1,6 @@
-# Say This 2.0.0-beta1
+# Say This 2.0.0-beta2
 
-**A voice box for Skydive.** Unofficial and independent. Not affiliated with OpenAI, Skydive, Apple or xAI.
+**A voice box for Skydive.** Unofficial and independent. Not affiliated with OpenAI, Skydive or Apple.
 
 First public beta of the prebuilt app. Requires macOS 13 or later.
 
@@ -10,14 +10,14 @@ First public beta of the prebuilt app. Requires macOS 13 or later.
 - Optional Preview mode that speaks finished phrases as you type. Return never repeats spoken text.
 - Stop and Mute that cut audio immediately.
 - Pick any installed macOS voice, with name, language and quality (Default, Enhanced, Premium) shown, and play a sample.
-- Optional xAI cloud voice using your own key. Off by default. Key stays in your macOS Keychain. Only the text you choose to speak is sent, and only when the toggle is on.
+- Optional OpenAI cloud voice (Realtime API, `gpt-realtime-2.1-mini`) using your own key. Off by default. Key stays in your macOS Keychain. Only the text you choose to speak is sent, and only when the toggle is on. The cloud voice is AI-generated and the app labels it.
 - Built-in voice is the default and works offline. No telemetry.
 
 ## Download
 
 Files on the release page:
 
-- `SayThis-2.0.0-beta1-unnotarized.zip`
+- `SayThis-2.0.0-beta2-unnotarized.zip`
 - `SHA256.txt` (check it with `shasum -a 256` before opening)
 
 ## Please read before opening
@@ -29,13 +29,12 @@ Files on the release page:
 
 - Automated logic checks pass on a Mac.
 - The universal ZIP launches on Apple silicon. **Not run on Intel.**
-- **xAI cloud voice has not been tested live.** Voice quality, speed to first sound, and streaming behaviour are unknown. Nothing here promises any of them.
+- **The OpenAI cloud voice has not been tested live.** It is tested against a simulated server only. Voice quality, speed to first sound, and exact word-for-word reading are unknown. Nothing here promises any of them.
 - Skydive typing into the field was confirmed by hand once. Other Skydive versions are untested.
 
 ## Known limits
 
-- Phrases over 5,000 characters use the built-in voice.
-- One cloud provider (xAI).
+- One cloud provider (OpenAI). Phrases over 1,000 characters use the built-in voice.
 - Unsigned by a developer identity, so no auto-update.
 
 ## License

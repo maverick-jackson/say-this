@@ -63,6 +63,7 @@ struct SayView: View {
         else { parts.append("Idle") }
         parts.append(model.preview ? "Preview on" : "Return to speak")
         if let ms = model.lastLatencyMs { parts.append("First speech \(ms) ms") }
+        if model.cloudEnabled { parts.append("AI voice on") }
         if let n = model.notice { parts.append(n) }
         return parts.joined(separator: " | ")
     }

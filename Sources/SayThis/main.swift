@@ -75,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func showAbout() {
         let credits = NSAttributedString(
-            string: "A voice box for Skydive.\n\nUnofficial and independent. Not affiliated with or endorsed by OpenAI, Skydive, Apple or xAI.",
+            string: "A voice box for Skydive.\n\nUnofficial and independent. Not affiliated with or endorsed by OpenAI, Skydive, Apple.",
             attributes: [.font: NSFont.systemFont(ofSize: 11)]
         )
         NSApp.activate(ignoringOtherApps: true)

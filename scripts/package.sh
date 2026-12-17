@@ -6,14 +6,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="2.0.0-beta1"
+VERSION="2.0.0-beta2"
 NAME="SayThis-${VERSION}-unnotarized"
 
-CHECK_LOG="$(mktemp)"
+[ ! -e dist ] || { echo "Refusing to overwrite dist"; exit 1; }
+
 echo "== checks (must pass before packaging)"
 swift build
-swift run SayCoreCheck | tee "$CHECK_LOG" | tail -3
-grep -q "ALL PASS" "$CHECK_LOG"
+swift run SayCoreCheck | tee /tmp/saythis-checks.txt | tail -3
+grep -q "ALL PASS" /tmp/saythis-checks.txt
 
 echo "== release build (universal if the toolchain allows)"
 ARCHS="arm64 x86_64"
@@ -37,7 +38,7 @@ done
 
 echo "== bundle"
 APP="dist/Say This.app"
-test ! -e dist || { echo "dist already exists; move it aside first." >&2; exit 1; }
+rm -rf dist
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/SayThis"
 cp packaging/Info.plist "$APP/Contents/Info.plist"
@@ -58,11 +59,11 @@ Architectures:    ${BUILT_ARCHS} (requested: ${ARCHS})
 Signing:          ad-hoc ("-"), NOT Developer ID
 Notarized:        NO
 Gatekeeper:       blocks first launch of a downloaded copy until Privacy & Security > Open Anyway
-Checks:           $(tail -1 "$CHECK_LOG") (swift run SayCoreCheck, run before this build)
+Checks:           $(tail -1 /tmp/saythis-checks.txt) (swift run SayCoreCheck, run before this build)
 Tested on this Mac (fill in by hand after the validation checklist; leave blank if not done):
   - Intel launch:        NOT TESTED unless noted here
   - Apple silicon launch: NOT TESTED unless noted here
-  - Live xAI audio:       NOT TESTED unless noted here
+  - Live OpenAI audio:    NOT TESTED unless noted here
   - Skydive + AirPods:    NOT TESTED unless noted here
 INFO
 

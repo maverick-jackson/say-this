@@ -35,7 +35,7 @@ public struct Timeouts: Sendable {
         self.total = total
     }
 
-    public static let standard = Timeouts(firstChunk: 8, idle: 5, total: 30)
+    public static let standard = Timeouts(firstChunk: 10, idle: 5, total: 30)
 }
 
 private final class StreamProgress: @unchecked Sendable {
@@ -154,7 +154,7 @@ public actor SpeechCoordinator {
         let cfg = config()
         let clean = TextSanitizer.clean(text)
         if route == .auto, cfg.enabled, let key = cfg.key, !key.isEmpty,
-           !clean.isEmpty, clean.count <= XAISource.safeChars {
+           !clean.isEmpty, clean.count <= OpenAISource.safeChars {
             switch await runCloud(clean, key, cfg.voice, gen) {
             case .done, .stopped:
                 return

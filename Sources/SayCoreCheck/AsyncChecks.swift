@@ -132,7 +132,7 @@ func asyncChecks() async {
     }
     do {
         let (c, log) = make(.chunks([4]))
-        let long = String(repeating: "a", count: XAISource.safeChars + 1)
+        let long = String(repeating: "a", count: OpenAISource.safeChars + 1)
         await c.enqueue(long)
         _ = await within(5) { await c.waitUntilIdle() }
         check("over limit: zero calls", log.calls, [])

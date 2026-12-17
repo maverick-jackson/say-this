@@ -27,19 +27,19 @@ struct SettingsView: View {
                 Divider()
 
                 Text("Cloud voice (optional, off by default)").font(.headline)
-                Text("When on, each phrase you choose to speak is sent to xAI over HTTPS and billed to your own xAI account (listed at $15 per 1 million characters, check xAI's pricing and your credit). Nothing is sent otherwise. Your key stays in your macOS Keychain, never in files or logs. If the cloud fails, the system voice speaks instead.")
+                Text("When on, each phrase you choose to speak is sent to OpenAI over HTTPS and billed to your own OpenAI account. The voice you hear is AI-generated, not a human. Nothing is sent otherwise. Your key stays in your macOS Keychain, never in files or logs. If the cloud fails, the system voice speaks instead.")
                     .font(.caption).foregroundColor(.secondary)
-                Toggle("Send spoken text to xAI", isOn: Binding(
+                Toggle("Send spoken text to OpenAI", isOn: Binding(
                     get: { model.cloudEnabled },
                     set: { model.setCloudEnabled($0) }))
                     .accessibilityIdentifier("cloud-toggle")
                 Picker("Cloud voice", selection: $model.cloudVoice) {
-                    ForEach(XAISource.voices, id: \.id) { v in
+                    ForEach(OpenAISource.voices, id: \.id) { v in
                         Text(v.label).tag(v.id)
                     }
                 }
                 .accessibilityIdentifier("cloud-voice-picker")
-                SecureField("xAI API key (paste, then Save)", text: $keyInput)
+                SecureField("OpenAI API key (paste, then Save)", text: $keyInput)
                     .accessibilityIdentifier("api-key-field")
                 HStack {
                     Button("Save key to Keychain") {
@@ -53,7 +53,7 @@ struct SettingsView: View {
                         .disabled(!model.cloudEnabled)
                 }
                 Text(model.keyMessage).font(.caption).foregroundColor(.secondary)
-                Text("Say This is unofficial and not affiliated with OpenAI, Skydive, Apple or xAI. Create your own key in your xAI console.")
+                Text("Say This is unofficial and not affiliated with OpenAI, Skydive or Apple. Create your own key in your OpenAI dashboard, ideally a project key made only for this app.")
                     .font(.caption).foregroundColor(.secondary)
             }
             .padding(16)
