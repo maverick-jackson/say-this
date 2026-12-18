@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="2.0.0-beta3"
+VERSION="2.0.0-beta4"
 NAME="SayThis-${VERSION}-unnotarized"
 
 [ ! -e dist ] || { echo "Refusing to overwrite dist"; exit 1; }

@@ -76,7 +76,7 @@ bash scripts/package.sh  # builds Say This.app and a ZIP with a checksum in dist
 ## Known limits
 
 - Unnotarized, so the first-launch approval above may be needed.
-- Updating from a previous beta or opening Voice Settings can trigger repeated Keychain prompts on some Macs. The built-in voice does not need an API key. If prompted and you only want offline voice, deny the prompt and leave cloud voice off. A fix is in progress.
+- The built-in voice does not need a Keychain key. If you enable cloud voice, macOS may ask once on first use after an update. If you decline, the app falls back to the built-in voice. Use **Retry Keychain access** in Voice Settings if you want to try again.
 - Speed on the built-in voice is approximate (Apple does not publish an exact scale). Speed on the cloud voice uses OpenAI's documented `speed` setting and has not been confirmed live with this model.
 - Cloud voice is one provider (OpenAI Realtime, `gpt-realtime-2.1-mini`), with a fresh connection per phrase. Phrases over 1,000 characters use the built-in voice.
 - English-language UI only.

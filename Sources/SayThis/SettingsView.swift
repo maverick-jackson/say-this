@@ -81,6 +81,12 @@ struct SettingsView: View {
                         .disabled(!model.cloudEnabled)
                 }
                 Text(model.keyMessage).font(.caption).foregroundColor(.secondary)
+                if model.keychainDenied {
+                    Button("Retry Keychain access") { model.retryKeychain() }
+                        .accessibilityIdentifier("retry-keychain-button")
+                }
+                Text("macOS may ask once, the first time cloud voice speaks after a new version is installed, to let Say This use the saved key. Choose Always Allow to avoid repeats for that version. Built-in voice and these settings never read the key.")
+                    .font(.caption).foregroundColor(.secondary)
                 Text("Say This is unofficial and not affiliated with OpenAI, Skydive or Apple. Create your own key in your OpenAI dashboard, ideally a project key made only for this app.")
                     .font(.caption).foregroundColor(.secondary)
             }

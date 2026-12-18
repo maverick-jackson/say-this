@@ -62,3 +62,28 @@ Latency probe (local, free, no key)
 Live, with the owner's own key (spends a little; owner-approved only)
 11. Cloud sample at 1.0x, then 1.25x and 0.8x: audible speed change? If speed is ignored or the request errors, report it. Compare `probe.txt` marks (`phrase_start`, `ws_open_returned`, `events_sent`, `first_audio_delta`, `first_audio_scheduled`) to see whether the delay is connection setup, the model, or playback.
 12. Not implemented, propose separately if marks show connection setup dominates: preconnecting, or a lower reasoning effort. Neither is verified for this model.
+
+## 6. Beta4 candidate: Keychain prompt fix, Mac QA (count the prompts)
+
+Setup: the Mac that already has the beta2/beta3 key saved. Do not delete or re-save the key.
+
+1. Build and `swift run SayCoreCheck`: expect ALL PASS (new section covers no key reads for existence checks, one read for cloud use, no retry after denial).
+2. Launch beta4 with cloud voice turned OFF. Click around: Speak, Stop, Mute, Preview, speed slider, Voice settings (open and close it several times), Paste button, menubar items. **Expected: zero Keychain prompts.**
+3. Quit, relaunch with cloud voice previously ON (the setting persists). Open Voice settings. **Expected: zero prompts at launch and on opening settings.** The key row says "Key saved in your Keychain." (existence check only).
+4. With cloud ON, first Return: **expected at most one prompt** (new build identity). Choose Allow or Always Allow. Then press Return 5 more times and use Play cloud sample: **expected no further prompts.** (Uses the owner's real key and a little credit; skip unless approved, and test the denial path below instead.)
+5. Denial path: on a fresh launch, answer Deny on the prompt. Press Return 3 times. **Expected: no repeat prompts, built-in voice speaks, notice says cloud voice was skipped.** Open Voice settings: "Retry Keychain access" appears. Click it, press Return: one prompt again.
+6. Stop and Mute while a prompt is showing, then dismiss it: the queued phrase must not speak afterwards.
+7. In Keychain Access confirm the item `SayThis` / `openai-api-key` still exists and its Access Control was not changed to "all applications". Do not reveal the value.
+8. `codesign -dv --verbose=2 "Say This.app" 2>&1 | grep -E "Identifier|Signature|CDHash"` on beta2 vs beta4: ad-hoc, different CDHash. That identity change is why one prompt after upgrading is normal.
+9. Free fake-key regression: save `sk-proj-test123`, cloud on, Return: built-in voice plus "key rejected" notice, at most one prompt.
+
+## 7. Patch 05 follow-up (race, no-interaction lookup, offline during a prompt)
+
+Run after section 6. Everything here is unverified on a Mac until you do it.
+
+1. `swift run SayCoreCheck`: expect ALL PASS, including the blocking-read race checks (save, delete and retry during a pending read) and the phrase-order checks.
+2. Existence lookup with interaction disallowed: launch with cloud on, open and close Voice settings several times. Expected: zero prompts and "Key saved in your Keychain." If the Security call fails on your macOS version, report the status code shown (the app shows "Keychain error <n>").
+3. Offline during a prompt: with a new build, press Return so the first-use prompt appears. Do NOT answer it. In Voice settings (or the menubar) turn cloud OFF, then type a phrase and press Return: the built-in voice must speak at once while the prompt is still open. Then answer the prompt: no cloud speech may follow, and the earlier waiting phrase should already have been spoken by the built-in voice.
+4. Play sample (built-in) while a prompt is open: speaks at once.
+5. Stop, then Mute, while a prompt is open and phrases are queued: after answering, nothing speaks.
+6. Save a new key while a prompt is open for the old read (Save needs the field text): the new key stays in effect after the prompt is answered.

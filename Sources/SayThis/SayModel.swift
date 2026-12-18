@@ -20,14 +20,17 @@ private enum Command {
 
 final class SayModel: ObservableObject {
     private let defaults = SayDefaults()
-    private let keyStore = KeychainSecretStore(backend: SecItemBackend())
+    private let keyStore: KeychainSecretStore
+    private let keys: KeyCache
+    private let sayQueue = DispatchQueue(label: "say-this.say")
+    /// Main thread only. Orders phrases while a cloud phrase may wait on the Keychain.
+    private var gate = PhraseGate()
     private let box = ConfigBox()
     private let localSpeaker = LocalSpeakerAV()
     private let commands: AsyncStream<Command>.Continuation
     private var chunker = PhraseChunker()
     private var pauseTimer: DispatchWorkItem?
     private var burstStart: Date?
-    private var cachedKey: String?
 
     @Published var text = "" {
         didSet { if text != oldValue { textChanged() } }
@@ -38,7 +41,7 @@ final class SayModel: ObservableObject {
     @Published var muted = false {
         didSet {
             commands.yield(.mute(muted))
-            if muted { pauseTimer?.cancel(); chunker.skip(text) }
+            if muted { gate.clear(); pauseTimer?.cancel(); chunker.skip(text) }
         }
     }
     /// 1.0 is normal. Applies to the built-in voice and the OpenAI cloud voice.
@@ -66,8 +69,13 @@ final class SayModel: ObservableObject {
     }
     @Published private(set) var hasKey = false
     @Published var keyMessage = ""
+    /// True after macOS refused or cancelled Keychain access for the cloud key.
+    @Published var keychainDenied = false
 
     init() {
+        let store = KeychainSecretStore(backend: SecItemBackend())
+        keyStore = store
+        keys = KeyCache(store: store)
         var cont: AsyncStream<Command>.Continuation!
         let stream = AsyncStream<Command> { cont = $0 }
         commands = cont
@@ -95,16 +103,16 @@ final class SayModel: ObservableObject {
         speed = defaults.speed
         applySpeed()
         if defaults.cloudEnabled {
+            // Existence only: never reads the key at launch, so no Keychain prompt.
             do {
-                cachedKey = try keyStore.get()
-                hasKey = cachedKey != nil
+                hasKey = try keys.hasKey()
                 cloudEnabled = hasKey
+                if !hasKey { defaults.cloudEnabled = false }
             } catch let e as SecretStoreError {
                 notice = "Cloud voice off: \(e.message)"
             } catch {
                 notice = "Cloud voice off: Keychain unavailable."
             }
-            if !cloudEnabled { defaults.cloudEnabled = false }
         }
         updateBox()
     }
@@ -120,14 +128,46 @@ final class SayModel: ObservableObject {
     func stop() {
         pauseTimer?.cancel()
         chunker.skip(text)
+        gate.clear()
         commands.yield(.stop)
     }
 
     private func say(_ phrase: String, route: Route = .auto) {
+        guard !muted else { return }
         notice = nil
         if burstStart == nil { burstStart = Date() }
         speaking = true
-        commands.yield(.say(phrase, route))
+        // The Keychain is read only for a cloud phrase whose key is not in memory yet. Built-in and
+        // explicit built-in phrases never wait on it. While a Keychain prompt is open, later phrases
+        // keep their order behind it; Stop and Mute drop them, and turning cloud off releases them
+        // to the built-in voice.
+        if route == .localOnly {
+            commands.yield(.say(phrase, route))
+            return
+        }
+        let needsKey = cloudEnabled && hasKey && keys.cachedKey == nil
+        let (id, released) = gate.add(phrase, route: route, needsKey: needsKey)
+        release(released)
+        guard needsKey else { return }
+        sayQueue.async { [weak self] in
+            guard let self = self else { return }
+            var denied: SecretStoreError?
+            if case .denied(let e) = self.keys.loadIfNeeded() { denied = e }
+            DispatchQueue.main.async {
+                let ready = self.gate.markReady(id)
+                guard !ready.isEmpty else { return }
+                if let e = denied, case .denied = self.keys.currentState {
+                    self.keychainDenied = true
+                    self.notice = "Cloud voice skipped: \(e.message) Used the built-in voice. Retry in Voice settings."
+                }
+                self.updateBox()
+                self.release(ready)
+            }
+        }
+    }
+
+    private func release(_ phrases: [PhraseGate.Released]) {
+        for p in phrases { commands.yield(.say(p.phrase, p.route)) }
     }
 
     private func textChanged() {
@@ -196,11 +236,12 @@ final class SayModel: ObservableObject {
 
     // MARK: cloud (opt-in, bring your own key)
 
+    /// Existence check only (attributes, no key data), so opening Voice settings never prompts.
     func refreshKeyState() {
         do {
-            cachedKey = try keyStore.get()
-            hasKey = cachedKey != nil
+            hasKey = try keys.hasKey()
             keyMessage = hasKey ? "Key saved in your Keychain." : "No key saved."
+            if !hasKey && cloudEnabled { setCloudEnabled(false) }
         } catch let e as SecretStoreError {
             keyMessage = e.message
         } catch {
@@ -212,7 +253,8 @@ final class SayModel: ObservableObject {
     func saveKey(_ raw: String) {
         do {
             try keyStore.set(raw)
-            cachedKey = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            keys.didSave(raw)
+            keychainDenied = false
             hasKey = true
             keyMessage = "Saved to your Keychain. Turn on the cloud toggle to use it."
         } catch let e as SecretStoreError {
@@ -226,7 +268,7 @@ final class SayModel: ObservableObject {
     func removeKey() {
         do {
             try keyStore.delete()
-            cachedKey = nil
+            keys.didDelete()
             hasKey = false
             setCloudEnabled(false)
             keyMessage = "Key removed."
@@ -242,12 +284,22 @@ final class SayModel: ObservableObject {
             keyMessage = "Save a key first."
             return
         }
+        if on, case .denied = keys.currentState { keys.retry(); keychainDenied = false }
         cloudEnabled = on
         defaults.cloudEnabled = on
         updateBox()
+        // Cloud off: do not leave built-in speech waiting behind a pending Keychain prompt.
+        if !on { release(gate.switchWaitingToLocal()) }
+    }
+
+    /// The user asked to try Keychain access again (one more read on the next cloud phrase).
+    func retryKeychain() {
+        keys.retry()
+        keychainDenied = false
+        keyMessage = "Will ask the Keychain again the next time cloud voice speaks."
     }
 
     private func updateBox() {
-        box.set(CloudConfig(enabled: cloudEnabled && hasKey, key: cachedKey, voice: cloudVoice, speed: speed))
+        box.set(CloudConfig(enabled: cloudEnabled && hasKey, key: keys.cachedKey, voice: cloudVoice, speed: speed))
     }
 }

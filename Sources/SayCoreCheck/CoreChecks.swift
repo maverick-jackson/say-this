@@ -6,6 +6,12 @@ private final class FakeKeychain: KeychainBackend, @unchecked Sendable {
     var forced: Int32?
     var adds = 0
     var updates = 0
+    var reads = 0
+    var existsCalls = 0
+    var existsStatus: Int32?
+    /// When set, read() reports entry, then blocks until the gate is signalled (a pending prompt).
+    var entered: DispatchSemaphore?
+    var gate: DispatchSemaphore?
 
     func add(_ data: Data) -> Int32 {
         adds += 1
@@ -20,10 +26,20 @@ private final class FakeKeychain: KeychainBackend, @unchecked Sendable {
         stored = data
         return 0
     }
+    func exists() -> Int32 {
+        existsCalls += 1
+        if let s = existsStatus { return s }
+        return stored == nil ? KeychainStatus.notFound : 0
+    }
     func read() -> (Int32, Data?) {
-        if let f = forced { return (f, nil) }
-        guard let s = stored else { return (KeychainStatus.notFound, nil) }
-        return (0, s)
+        reads += 1
+        let result: (Int32, Data?)
+        if let f = forced { result = (f, nil) }
+        else if let s = stored { result = (0, s) }
+        else { result = (KeychainStatus.notFound, nil) }
+        entered?.signal()
+        gate?.wait()
+        return result
     }
     func remove() -> Int32 {
         if let f = forced { return f }
@@ -112,6 +128,169 @@ func coreChecks() {
         check("user cancel maps to accessDenied", err, .accessDenied)
         let msgs = [SecretStoreError.emptyKey, .accessDenied, .interactionNotAllowed, .unexpected(5)].map { $0.message }
         checkTrue("keychain messages never contain key", !msgs.contains { $0.contains("sk-test") })
+    }
+
+    // Keychain prompting: offline never reads, cloud reads once, denial is not retried
+    do {
+        let fakeKey = "sk-proj-test-cache"
+        func seeded() -> (FakeKeychain, KeychainSecretStore) {
+            let fk = FakeKeychain()
+            fk.stored = Data(fakeKey.utf8)
+            return (fk, KeychainSecretStore(backend: fk))
+        }
+
+        // offline and ordinary UI: launch and Voice settings only ask whether a key exists
+        let (fk1, st1) = seeded()
+        let c1 = KeyCache(store: st1)
+        for _ in 0..<5 { _ = try? c1.hasKey() }
+        check("existence checks never read key data", fk1.reads, 0)
+        check("existence checks counted", fk1.existsCalls, 5)
+        check("no key in memory without cloud use", c1.cachedKey, nil)
+        check("state stays unknown offline", c1.currentState, .unknown)
+        fk1.forced = KeychainStatus.authFailed
+        check("existence still answers when key access would be denied", (try? c1.hasKey()) ?? false, true)
+        check("still zero key reads", fk1.reads, 0)
+
+        // first cloud use: one read, then memory
+        let (fk2, st2) = seeded()
+        let c2 = KeyCache(store: st2)
+        for _ in 0..<3 { _ = c2.loadIfNeeded() }
+        check("first cloud use reads once", fk2.reads, 1)
+        check("key now cached", c2.cachedKey, fakeKey)
+        check("state loaded", c2.currentState, .loaded)
+        checkTrue("state description holds no key", !"\(c2.currentState)".contains("sk-"))
+
+        // concurrent first uses still read once
+        let (fk3, st3) = seeded()
+        let c3 = KeyCache(store: st3)
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in _ = c3.loadIfNeeded() }
+        check("concurrent cloud phrases read once", fk3.reads, 1)
+
+        // denial is remembered (no prompt per phrase), recovery needs an explicit retry
+        let (fk4, st4) = seeded()
+        fk4.forced = KeychainStatus.authFailed
+        let c4 = KeyCache(store: st4)
+        for _ in 0..<4 { _ = c4.loadIfNeeded() }
+        check("denied: one attempt, not one per phrase", fk4.reads, 1)
+        check("denied state", c4.currentState, .denied(.accessDenied))
+        check("denied: no key in memory", c4.cachedKey, nil)
+        fk4.forced = nil
+        _ = c4.loadIfNeeded()
+        check("no automatic retry after denial", fk4.reads, 1)
+        c4.retry()
+        check("retry alone does not read", fk4.reads, 1)
+        _ = c4.loadIfNeeded()
+        check("one more read after retry", fk4.reads, 2)
+        check("recovered", c4.cachedKey, fakeKey)
+
+        // missing item is remembered too; saving does not need a read
+        let fk5 = FakeKeychain()
+        let c5 = KeyCache(store: KeychainSecretStore(backend: fk5))
+        _ = c5.loadIfNeeded(); _ = c5.loadIfNeeded()
+        check("missing: one read", fk5.reads, 1)
+        check("missing state", c5.currentState, .missing)
+        c5.didSave("  " + fakeKey + " ")
+        check("save caches trimmed key without a read", c5.cachedKey, fakeKey)
+        check("still one read", fk5.reads, 1)
+        c5.didDelete()
+        check("delete clears memory", c5.cachedKey, nil)
+
+        // existence mapping
+        let fk6 = FakeKeychain()
+        let st6 = KeychainSecretStore(backend: fk6)
+        check("exists false when absent", (try? st6.exists()) ?? true, false)
+        fk6.stored = Data("x".utf8)
+        check("exists true when present", (try? st6.exists()) ?? false, true)
+        fk6.existsStatus = KeychainStatus.interactionNotAllowed
+        check("exists true when item needs interaction", (try? st6.exists()) ?? false, true)
+        fk6.existsStatus = -99999
+        var existsErr: SecretStoreError?
+        do { _ = try st6.exists() } catch { existsErr = error as? SecretStoreError }
+        check("exists surfaces unexpected status", existsErr, .unexpected(-99999))
+        check("existence checks never read data", fk6.reads, 0)
+
+        // presence mapping keeps "needs interaction" distinct from absent and from failure
+        let fk7 = FakeKeychain()
+        let st7 = KeychainSecretStore(backend: fk7)
+        check("presence absent", (try? st7.presence()) ?? .present, .absent)
+        fk7.stored = Data("x".utf8)
+        check("presence present", (try? st7.presence()) ?? .absent, .present)
+        fk7.existsStatus = KeychainStatus.interactionNotAllowed
+        check("presence needs interaction", (try? st7.presence()) ?? .absent, .presentNeedsInteraction)
+        fk7.existsStatus = KeychainStatus.authFailed
+        var presErr: SecretStoreError?
+        do { _ = try st7.presence() } catch { presErr = error as? SecretStoreError }
+        check("presence failure is not mistaken for absent", presErr, .accessDenied)
+
+        // a pending Keychain prompt must not let a stale result overwrite a newer save, delete or retry
+        func race(_ name: String, _ during: (KeyCache) -> Void, key wantKey: String?, state wantState: KeyCache.State) {
+            let fk = FakeKeychain()
+            fk.stored = Data("sk-proj-OLD".utf8)
+            fk.entered = DispatchSemaphore(value: 0)
+            fk.gate = DispatchSemaphore(value: 0)
+            let cache = KeyCache(store: KeychainSecretStore(backend: fk))
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async { _ = cache.loadIfNeeded(); done.signal() }
+            let started = fk.entered!.wait(timeout: .now() + 5) == .success
+            checkTrue(name + ": read started", started)
+            during(cache)
+            fk.gate!.signal()
+            checkTrue(name + ": read finished", done.wait(timeout: .now() + 5) == .success)
+            check(name + ": key", cache.cachedKey, wantKey)
+            check(name + ": state", cache.currentState, wantState)
+        }
+        race("save during prompt", { $0.didSave("sk-proj-NEW") }, key: "sk-proj-NEW", state: .loaded)
+        race("delete during prompt", { $0.didDelete() }, key: nil, state: .missing)
+        race("retry during prompt", { $0.retry() }, key: nil, state: .unknown)
+        race("no race", { _ in }, key: "sk-proj-OLD", state: .loaded)
+
+        // after retry during a prompt, the next load reads fresh
+        let fkR = FakeKeychain()
+        fkR.stored = Data("sk-proj-OLD".utf8)
+        fkR.entered = DispatchSemaphore(value: 0)
+        fkR.gate = DispatchSemaphore(value: 0)
+        let cR = KeyCache(store: KeychainSecretStore(backend: fkR))
+        let doneR = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { _ = cR.loadIfNeeded(); doneR.signal() }
+        _ = fkR.entered!.wait(timeout: .now() + 5)
+        cR.retry()
+        fkR.gate!.signal()
+        _ = doneR.wait(timeout: .now() + 5)
+        fkR.gate = nil
+        _ = cR.loadIfNeeded()
+        check("fresh read after retry", fkR.reads, 2)
+        check("fresh key after retry", cR.cachedKey, "sk-proj-OLD")
+    }
+
+    // Phrase ordering while a cloud phrase waits on the Keychain
+    do {
+        typealias R = PhraseGate.Released
+        var g = PhraseGate()
+        check("ready phrase releases at once", g.add("a", route: .auto, needsKey: false).released, [R(phrase: "a", route: .auto)])
+
+        let first = g.add("cloud one", route: .auto, needsKey: true)
+        check("waiting phrase holds", first.released, [])
+        let second = g.add("two", route: .auto, needsKey: false)
+        check("later phrase keeps order behind the waiting one", second.released, [])
+        check("key ready releases both in order", g.markReady(first.id),
+              [R(phrase: "cloud one", route: .auto), R(phrase: "two", route: .auto)])
+        check("late duplicate result releases nothing", g.markReady(first.id), [])
+
+        var h = PhraseGate()
+        let w = h.add("pending cloud", route: .auto, needsKey: true)
+        _ = h.add("next", route: .auto, needsKey: false)
+        check("cloud off: waiting phrases go to the built-in voice, in order", h.switchWaitingToLocal(),
+              [R(phrase: "pending cloud", route: .localOnly), R(phrase: "next", route: .localOnly)])
+        check("stale cloud result after switch is dropped", h.markReady(w.id), [])
+        check("nothing waiting", h.waitingCount, 0)
+
+        var k = PhraseGate()
+        let p = k.add("will be stopped", route: .auto, needsKey: true)
+        _ = k.add("also stopped", route: .auto, needsKey: false)
+        k.clear()
+        check("Stop drops waiting phrases", k.waitingCount, 0)
+        check("result after Stop releases nothing", k.markReady(p.id), [])
+        check("gate works after Stop", k.add("fresh", route: .auto, needsKey: false).released, [R(phrase: "fresh", route: .auto)])
     }
 
     // Shared cloud error mapping and privacy

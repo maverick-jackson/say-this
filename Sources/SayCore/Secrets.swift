@@ -17,7 +17,18 @@ public enum SecretStoreError: Error, Equatable {
     }
 }
 
+/// What an attributes-only lookup found. Distinct so a locked or interaction-gated item is
+/// not mistaken for a missing one or for a failure.
+public enum KeyPresence: Equatable {
+    case absent
+    case present
+    case presentNeedsInteraction
+}
+
 public protocol SecretStore: Sendable {
+    /// Existence only (attributes, no key data), with interactive authentication disallowed.
+    func presence() throws -> KeyPresence
+    func exists() throws -> Bool
     func get() throws -> String?
     func set(_ value: String) throws
     func delete() throws
@@ -29,6 +40,8 @@ public protocol KeychainBackend: Sendable {
     func add(_ data: Data) -> Int32
     func update(_ data: Data) -> Int32
     func read() -> (Int32, Data?)
+    /// Attributes-only lookup, never returns the key data.
+    func exists() -> Int32
     func remove() -> Int32
 }
 
@@ -53,6 +66,17 @@ public struct KeychainSecretStore: SecretStore {
     private let backend: KeychainBackend
 
     public init(backend: KeychainBackend) { self.backend = backend }
+
+    public func presence() throws -> KeyPresence {
+        let status = backend.exists()
+        if status == KeychainStatus.success { return .present }
+        if status == KeychainStatus.notFound { return .absent }
+        // Interaction was disallowed and the item would need it (or the keychain is locked).
+        if status == KeychainStatus.interactionNotAllowed { return .presentNeedsInteraction }
+        throw KeychainStatus.map(status)
+    }
+
+    public func exists() throws -> Bool { try presence() != .absent }
 
     public func get() throws -> String? {
         let (status, data) = backend.read()
@@ -83,6 +107,7 @@ public struct KeychainSecretStore: SecretStore {
 
 #if canImport(Security)
 import Security
+import LocalAuthentication
 
 /// Generic-password item in the user's login Keychain, this-device-only.
 public struct SecItemBackend: KeychainBackend {
@@ -118,6 +143,20 @@ public struct SecItemBackend: KeychainBackend {
         var out: CFTypeRef?
         let s = SecItemCopyMatching(q as CFDictionary, &out)
         return (s, out as? Data)
+    }
+
+    public func exists() -> Int32 {
+        var q = base
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        // Attributes only (no key data), and interactive authentication is explicitly disallowed
+        // through an LAContext, so this lookup is meant never to show a prompt. Not yet confirmed
+        // on a Mac: see docs/MAC_TEST.md section 6.
+        let ctx = LAContext()
+        ctx.interactionNotAllowed = true
+        q[kSecUseAuthenticationContext as String] = ctx
+        var out: CFTypeRef?
+        return SecItemCopyMatching(q as CFDictionary, &out)
     }
 
     public func remove() -> Int32 { SecItemDelete(base as CFDictionary) }
