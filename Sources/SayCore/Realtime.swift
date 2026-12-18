@@ -33,9 +33,13 @@ public enum RealtimeProtocol {
     }
 
     /// Sent in order: configure, add the text as a user message, ask for a spoken response.
-    public static func clientEvents(text: String, voice: String) -> [String] {
+    public static func clientEvents(text: String, voice: String, speed: Double = SpeechSpeed.standard) -> [String] {
         let format: [String: Any] = ["type": "audio/pcm", "rate": 24000]
-        let output: [String: Any] = ["format": format, "voice": voice]
+        var output: [String: Any] = ["format": format, "voice": voice]
+        // Documented session field audio.output.speed (0.25 to 1.5). Only sent when not normal,
+        // so the default request is unchanged. Not yet verified live with this model.
+        let s = SpeechSpeed.clamp(speed)
+        if s != SpeechSpeed.standard { output["speed"] = s }
         let input: [String: Any] = ["turn_detection": NSNull()]
         let audio: [String: Any] = ["input": input, "output": output]
         let session: [String: Any] = [
@@ -182,21 +186,27 @@ public struct OpenAISource: StreamingSource {
         self.factory = transportFactory
     }
 
-    public func stream(text: String, key: String, voice: String) -> AsyncThrowingStream<Data, Error> {
+    public func stream(text: String, key: String, voice: String, speed: Double) -> AsyncThrowingStream<Data, Error> {
         let transport = factory()
         return AsyncThrowingStream { cont in
             let task = Task {
                 do {
                     try await transport.open(url: URL(string: Self.endpoint)!, key: key)
-                    for e in RealtimeProtocol.clientEvents(text: text, voice: voice) {
+                    Probe.shared.mark("ws_open_returned")
+                    for e in RealtimeProtocol.clientEvents(text: text, voice: voice, speed: speed) {
                         try await transport.send(e)
                     }
+                    Probe.shared.mark("events_sent")
+                    var firstDelta = true
                     while true {
                         try Task.checkCancellation()
                         let raw = try await transport.receive()
                         switch RealtimeProtocol.parse(raw) {
-                        case .audio(let d): cont.yield(d)
+                        case .audio(let d):
+                            if firstDelta { firstDelta = false; Probe.shared.mark("first_audio_delta") }
+                            cont.yield(d)
                         case .done:
+                            Probe.shared.mark("response_done")
                             transport.close()
                             cont.finish()
                             return

@@ -20,6 +20,7 @@ struct SayView: View {
                     .accessibilityIdentifier("say-this-input")
                 Button("Speak") { model.submit() }
                     .accessibilityLabel("Speak")
+                    .accessibilityHint("Speaks the text in the box, same as pressing Return")
                     .accessibilityIdentifier("speak-button")
             }
 
@@ -36,6 +37,7 @@ struct SayView: View {
                     .keyboardShortcut(".", modifiers: .command)
                     .tint(.red)
                     .accessibilityLabel("Stop")
+                    .accessibilityHint("Stops speaking now and drops queued phrases")
                     .accessibilityIdentifier("stop-button")
             }
 
@@ -54,6 +56,7 @@ struct SayView: View {
         .padding(12)
         .frame(width: 400)
         .onAppear { focused = true }
+        .onReceive(model.$focusTick) { _ in focused = true }
     }
 
     private var statusLine: String {
@@ -61,9 +64,9 @@ struct SayView: View {
         if model.muted { parts.append("Muted") }
         else if model.speaking { parts.append("Speaking") }
         else { parts.append("Idle") }
+        parts.append(model.cloudEnabled ? "Voice: OpenAI cloud (AI-generated)" : "Voice: built-in (offline)")
         parts.append(model.preview ? "Preview on" : "Return to speak")
         if let ms = model.lastLatencyMs { parts.append("First speech \(ms) ms") }
-        if model.cloudEnabled { parts.append("AI voice on") }
         if let n = model.notice { parts.append(n) }
         return parts.joined(separator: " | ")
     }

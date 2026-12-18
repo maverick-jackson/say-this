@@ -53,7 +53,7 @@ private struct FakeSource: StreamingSource {
     let log: Log
     let script: Script
 
-    func stream(text: String, key: String, voice: String) -> AsyncThrowingStream<Data, Error> {
+    func stream(text: String, key: String, voice: String, speed: Double) -> AsyncThrowingStream<Data, Error> {
         log.call(text)
         let script = self.script
         return AsyncThrowingStream { cont in

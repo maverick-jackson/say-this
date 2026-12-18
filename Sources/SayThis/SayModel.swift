@@ -41,7 +41,17 @@ final class SayModel: ObservableObject {
             if muted { pauseTimer?.cancel(); chunker.skip(text) }
         }
     }
+    /// 1.0 is normal. Applies to the built-in voice and the OpenAI cloud voice.
+    @Published var speed: Double = SpeechSpeed.standard {
+        didSet {
+            let c = SpeechSpeed.clamp(speed)
+            if c != speed { speed = c; return }
+            applySpeed()
+        }
+    }
     @Published var speaking = false
+    /// Bumped whenever the panel is shown so the text field takes focus again.
+    @Published var focusTick = 0
     @Published var lastLatencyMs: Int?
     @Published var notice: String?
 
@@ -82,6 +92,8 @@ final class SayModel: ObservableObject {
         localVoiceID = defaults.localVoiceID ?? ""
         cloudVoice = defaults.cloudVoice
         applyLocalVoice()
+        speed = defaults.speed
+        applySpeed()
         if defaults.cloudEnabled {
             do {
                 cachedKey = try keyStore.get()
@@ -141,9 +153,19 @@ final class SayModel: ObservableObject {
             speaking = false
             burstStart = nil
         case .cloudFellBack(let why):
-            notice = "Cloud voice failed (\(why)); used system voice."
+            notice = "Cloud voice failed (\(why)); used the built-in voice." + Self.hint(for: why)
         case .cloudCutOff(let why):
             notice = "Cloud voice cut off (\(why)); not repeated."
+        }
+    }
+
+    private static func hint(for why: String) -> String {
+        switch why {
+        case "key rejected": return " Check your key in Voice settings."
+        case "account out of credit": return " Check your OpenAI billing."
+        case "timed out", "network error": return " Check your connection."
+        case "rate limited": return " Try again shortly."
+        default: return ""
         }
     }
 
@@ -156,6 +178,13 @@ final class SayModel: ObservableObject {
     func playCloudSample() {
         guard cloudEnabled else { return }
         say(sampleText)
+    }
+
+    private func applySpeed() {
+        defaults.speed = speed
+        let s = speed
+        DispatchQueue.main.async { self.localSpeaker.speed = s }
+        updateBox()
     }
 
     private func applyLocalVoice() {
@@ -185,7 +214,7 @@ final class SayModel: ObservableObject {
             try keyStore.set(raw)
             cachedKey = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             hasKey = true
-            keyMessage = "Saved to your Keychain."
+            keyMessage = "Saved to your Keychain. Turn on the cloud toggle to use it."
         } catch let e as SecretStoreError {
             keyMessage = e.message
         } catch {
@@ -219,6 +248,6 @@ final class SayModel: ObservableObject {
     }
 
     private func updateBox() {
-        box.set(CloudConfig(enabled: cloudEnabled && hasKey, key: cachedKey, voice: cloudVoice))
+        box.set(CloudConfig(enabled: cloudEnabled && hasKey, key: cachedKey, voice: cloudVoice, speed: speed))
     }
 }

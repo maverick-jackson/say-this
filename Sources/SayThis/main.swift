@@ -25,11 +25,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.center()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let img = NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: "Say this") {
+        if let img = NSImage(systemSymbolName: "ellipsis.bubble.fill", accessibilityDescription: "Say This") {
+            img.isTemplate = true
             statusItem.button?.image = img
         } else {
             statusItem.button?.title = "Say"
         }
+        statusItem.button?.setAccessibilityLabel("Say This")
+        statusItem.button?.toolTip = "Say This"
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(withTitle: "About Say This", action: #selector(showAbout), keyEquivalent: "").target = self
@@ -42,7 +45,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
 
+        installMainMenu()
         showPanel()
+    }
+
+    /// Standard main menu so Cmd+V, Cmd+C, Cmd+X, Cmd+A and Cmd+Z reach text fields
+    /// (an accessory app has none by default, which makes Cmd+V beep).
+    private func installMainMenu() {
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Say This")
+        appMenu.addItem(withTitle: "About Say This", action: #selector(showAbout), keyEquivalent: "").target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Say This", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+
+        let windowItem = NSMenuItem()
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowItem.submenu = window
+        main.addItem(windowItem)
+
+        NSApp.mainMenu = main
+        NSApp.windowsMenu = window
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -52,13 +92,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func showPanel() {
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        model.focusTick += 1
     }
 
     @objc func showSettings() {
         if settingsWindow == nil {
+            let screenH = NSScreen.main?.visibleFrame.height ?? 700
             let w = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 500, height: 560),
-                styleMask: [.titled, .closable],
+                contentRect: NSRect(x: 0, y: 0, width: 500, height: min(560, screenH - 60)),
+                styleMask: [.titled, .closable, .resizable],
                 backing: .buffered,
                 defer: false
             )

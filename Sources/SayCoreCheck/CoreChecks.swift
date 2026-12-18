@@ -133,6 +133,30 @@ func coreChecks() {
         checkTrue("endpoint has no key", !OpenAISource.endpoint.contains("sk-"))
     }
 
+    // Speed
+    do {
+        check("speed default", SpeechSpeed.standard, 1.0)
+        check("clamp low", SpeechSpeed.clamp(0.1), 0.8)
+        check("clamp high", SpeechSpeed.clamp(9), 1.25)
+        check("clamp keeps normal", SpeechSpeed.clamp(1.0), 1.0)
+        check("clamp NaN", SpeechSpeed.clamp(Double.nan), 1.0)
+        check("clamp rounds", SpeechSpeed.clamp(1.0500000001), 1.05)
+        check("local rate at 1.0 is the system default", SpeechSpeed.localRate(1.0), 0.5)
+        checkTrue("local rate is slower below 1 and faster above", SpeechSpeed.localRate(0.8) < 0.5 && SpeechSpeed.localRate(1.25) > 0.5)
+        checkTrue("local rate stays inside 0 to 1", SpeechSpeed.localRate(0.8) > 0 && SpeechSpeed.localRate(1.25) < 1)
+        check("label", SpeechSpeed.label(1.25), "1.25x")
+        let suite = "say.check.speed.\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suite)!
+        let d = SayDefaults(ud)
+        check("speed defaults to 1.0", d.speed, 1.0)
+        d.speed = 1.2
+        check("speed persists", SayDefaults(ud).speed, 1.2)
+        d.speed = 5
+        check("stored speed is clamped", SayDefaults(ud).speed, 1.25)
+        check("config default speed", CloudConfig().speed, 1.0)
+        ud.removePersistentDomain(forName: suite)
+    }
+
     // Sanitizer
     do {
         let nl = String(Unicode.Scalar(0x0a)!)

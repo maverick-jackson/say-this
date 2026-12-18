@@ -10,6 +10,8 @@ final class LocalSpeakerAV: NSObject, LocalSpeaker, AVSpeechSynthesizerDelegate,
     private var onStart: (@Sendable () -> Void)?
     /// Main-thread only. nil means the system default voice.
     var voiceID: String?
+    /// Main-thread only. 1.0 is normal.
+    var speed: Double = 1.0
 
     override init() {
         super.init()
@@ -23,6 +25,7 @@ final class LocalSpeakerAV: NSObject, LocalSpeaker, AVSpeechSynthesizerDelegate,
                 if let id = self.voiceID, let v = AVSpeechSynthesisVoice(identifier: id) {
                     u.voice = v
                 }
+                u.rate = max(min(SpeechSpeed.localRate(self.speed), AVSpeechUtteranceMaximumSpeechRate), AVSpeechUtteranceMinimumSpeechRate)
                 self.current = u
                 self.cont = c
                 self.onStart = onStart
@@ -72,6 +75,7 @@ final class PCMPlayer: AudioSink, @unchecked Sendable {
     init() {
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
+        engine.prepare()
     }
 
     func play(_ samples: [Float]) {

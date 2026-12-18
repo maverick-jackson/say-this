@@ -155,7 +155,9 @@ public actor SpeechCoordinator {
         let clean = TextSanitizer.clean(text)
         if route == .auto, cfg.enabled, let key = cfg.key, !key.isEmpty,
            !clean.isEmpty, clean.count <= OpenAISource.safeChars {
-            switch await runCloud(clean, key, cfg.voice, gen) {
+            Probe.shared.reset()
+            Probe.shared.mark("phrase_start")
+            switch await runCloud(clean, key, cfg.voice, cfg.speed, gen) {
             case .done, .stopped:
                 return
             case .failedAfterAudio(let why):
@@ -171,7 +173,7 @@ public actor SpeechCoordinator {
         await local.speak(text, onStart: { ev(.audioStarted) })
     }
 
-    private func runCloud(_ text: String, _ key: String, _ voice: String, _ gen: Int) async -> Outcome {
+    private func runCloud(_ text: String, _ key: String, _ voice: String, _ speed: Double, _ gen: Int) async -> Outcome {
         let progress = StreamProgress(timeouts)
         let source = self.source
         let sink = self.sink
@@ -180,11 +182,11 @@ public actor SpeechCoordinator {
         let consume = Task { () -> CloudError? in
             var dec = PCM16Decoder()
             do {
-                for try await chunk in source.stream(text: text, key: key, voice: voice) {
+                for try await chunk in source.stream(text: text, key: key, voice: voice, speed: speed) {
                     progress.touch()
                     let samples = dec.decode(chunk)
                     if !samples.isEmpty {
-                        if progress.markAudio() { ev(.audioStarted) }
+                        if progress.markAudio() { Probe.shared.mark("first_audio_scheduled"); ev(.audioStarted) }
                         sink.play(samples)
                     }
                 }

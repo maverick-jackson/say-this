@@ -20,13 +20,13 @@ Say This is an unofficial, independent project. It is not affiliated with, endor
 - No telemetry, no analytics, no accounts. The app does not use the microphone, record the screen, or read other apps.
 - Cloud voice is opt-in. Only when you turn on "Send spoken text to OpenAI" is the text you choose to speak sent to OpenAI over a secure WebSocket (after stripping control and invisible characters), together with the voice name and a short instruction to read it aloud word for word. No tools and no microphone audio are used. Nothing is sent while it is off or muted.
 - Your OpenAI key is entered in a secure field and stored in your macOS Keychain on this Mac only. It is not written to files or logs.
-- Cloud usage is billed by OpenAI to your own account. OpenAI lists `gpt-realtime-2.1-mini` at $20 per million audio output tokens and $0.60 per million text input tokens (check their pricing page, it can change). Actual cost depends on tokens used, so watch your usage page. The model is not available on the free tier.
+- Cloud usage is billed to your OpenAI API account. Check [OpenAI API pricing](https://openai.com/api/pricing/) and your usage before turning this on.
 - The cloud voice is AI-generated, not a human voice. The app says so in Voice settings and shows "AI voice on" while it is enabled. OpenAI's usage policies ask you to tell anyone listening.
 - If the cloud voice fails before any audio plays, the built-in voice speaks the phrase instead. If it fails after audio has started, the phrase is not repeated.
 
 ## Download and open
 
-The prebuilt beta is not publicly downloadable yet. Requires macOS 13 or later.
+Requires macOS 13 or later.
 
 1. Download the ZIP and `SHA256.txt` from this repository's Releases page.
 2. Check the file: in Terminal run `shasum -a 256 SayThis-*.zip` and compare the result with `SHA256.txt`. If they differ, do not open it.
@@ -37,11 +37,14 @@ The prebuilt beta is not publicly downloadable yet. Requires macOS 13 or later.
    - Confirm with your password or Touch ID.
 
    This approves this one app. It does not turn off any macOS protection. Do not do it for a copy you do not trust.
-5. A speaker icon appears in the menubar and the "Say this" panel opens. Type, press Return.
+5. A speech-bubble icon (three dots) appears in the menubar and the "Say this" panel opens. Type, press Return. If the panel is closed, use the menubar icon > Show Say this.
 
 ## Using it
 
-- **Voice settings** (button in the panel, or the menubar icon): choose an installed voice and press Play sample.
+- **Voice settings** (button in the panel, or menubar icon > Voice settings): choose an installed voice and press Play sample.
+- **Speaking speed:** one slider from 0.8x to 1.25x (default 1.0x, remembered between launches). It applies to the built-in voice and the OpenAI cloud voice, and to both sample buttons, from the next phrase on.
+- The panel shows which voice is in use: "built-in (offline)" or "OpenAI cloud (AI-generated)", plus any fallback notice.
+- Copy and paste work with the usual Cmd+C, Cmd+V, Cmd+X, Cmd+A. The key field also has a "Paste key from clipboard" button that reads the clipboard only when you click it.
 - Better voices are free from Apple: System Settings > Accessibility > Spoken Content > System Voice > Manage Voices. Download an Enhanced or Premium voice, then press Refresh list in Say This. The app never downloads voices itself.
 - **Cloud voice (optional):** create your own key in your OpenAI dashboard, paste it into Voice settings, save it, then turn on the cloud toggle. Best practice: make a separate project just for this app, give it a spend limit, and create a key inside that project. The key only needs permission to call models (the "Model capabilities: Request" permission); OpenAI documents no narrower Realtime-only restriction.
 - Shortcuts: Stop is Cmd+. and Mute is Shift+Cmd+M.
@@ -52,7 +55,7 @@ Honest summary of what has and has not been checked:
 
 - Automated checks for the text chunking, request building, Keychain handling, cancellation and fallback logic pass on a Mac.
 - The release ZIP is a universal build (Apple silicon and Intel). It has been launched on Apple silicon only. **It has not been run on an Intel Mac.**
-- The OpenAI cloud voice is tested only against a simulated server so far. It has **not been tested live** with a real key. Voice quality, delay before speech, and how closely the model reads your words verbatim are unknown, and OpenAI gives no guarantee it will not paraphrase. Do not rely on cloud voice timing or accuracy.
+- Automated cloud voice checks use a simulated server. Cloud timing and verbatim accuracy are not guaranteed.
 - Skydive handoff to the text field has been confirmed to work by hand. It has not been tested across Skydive versions.
 
 ## Build from source (optional)
@@ -72,7 +75,9 @@ bash scripts/package.sh  # builds Say This.app and a ZIP with a checksum in dist
 
 ## Known limits
 
-- Unnotarized, so the first-launch approval above is needed.
+- Unnotarized, so the first-launch approval above may be needed.
+- Updating from a previous beta or opening Voice Settings can trigger repeated Keychain prompts on some Macs. The built-in voice does not need an API key. If prompted and you only want offline voice, deny the prompt and leave cloud voice off. A fix is in progress.
+- Speed on the built-in voice is approximate (Apple does not publish an exact scale). Speed on the cloud voice uses OpenAI's documented `speed` setting and has not been confirmed live with this model.
 - Cloud voice is one provider (OpenAI Realtime, `gpt-realtime-2.1-mini`), with a fresh connection per phrase. Phrases over 1,000 characters use the built-in voice.
 - English-language UI only.
 

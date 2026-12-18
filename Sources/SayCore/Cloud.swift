@@ -33,7 +33,7 @@ public enum CloudError: Error, Equatable {
 
 public protocol StreamingSource: Sendable {
     /// Raw 24 kHz mono signed 16-bit little-endian PCM, as it arrives.
-    func stream(text: String, key: String, voice: String) -> AsyncThrowingStream<Data, Error>
+    func stream(text: String, key: String, voice: String, speed: Double) -> AsyncThrowingStream<Data, Error>
 }
 
 /// Cloud settings snapshot. The key is redacted when printed.
@@ -41,11 +41,14 @@ public struct CloudConfig: CustomStringConvertible, Sendable {
     public var enabled: Bool
     public var key: String?
     public var voice: String
+    public var speed: Double
 
-    public init(enabled: Bool = false, key: String? = nil, voice: String = OpenAISource.defaultVoice) {
+    public init(enabled: Bool = false, key: String? = nil, voice: String = OpenAISource.defaultVoice,
+                speed: Double = SpeechSpeed.standard) {
         self.enabled = enabled
         self.key = key
         self.voice = voice
+        self.speed = speed
     }
 
     public var description: String {
@@ -65,6 +68,10 @@ public struct SayDefaults {
     public var cloudVoice: String {
         get { d.string(forKey: "say.openaiVoice") ?? OpenAISource.defaultVoice }
         nonmutating set { d.set(newValue, forKey: "say.openaiVoice") }
+    }
+    public var speed: Double {
+        get { SpeechSpeed.clamp((d.object(forKey: "say.speed") as? Double) ?? SpeechSpeed.standard) }
+        nonmutating set { d.set(SpeechSpeed.clamp(newValue), forKey: "say.speed") }
     }
     public var localVoiceID: String? {
         get { d.string(forKey: "say.localVoice") }

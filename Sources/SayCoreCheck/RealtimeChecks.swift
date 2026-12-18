@@ -12,6 +12,8 @@ private final class MockTransport: RealtimeTransport, @unchecked Sendable {
     private(set) var offeredKey: String?
     private(set) var closed = false
     var failHandshakeStatus: Int?
+    var firstDelayMs = 0
+    private var delayed = false
 
     init(script: [String], hangWhenEmpty: Bool = false) {
         self.script = script
@@ -30,6 +32,11 @@ private final class MockTransport: RealtimeTransport, @unchecked Sendable {
     }
 
     func receive() async throws -> String {
+        lock.lock()
+        let wait = (!delayed && firstDelayMs > 0) ? firstDelayMs : 0
+        delayed = true
+        lock.unlock()
+        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000) }
         lock.lock()
         if closed { lock.unlock(); throw URLError(.cancelled) }
         if !script.isEmpty {
@@ -69,7 +76,7 @@ private let doneOK = "{\"type\":\"response.done\",\"response\":{\"status\":\"com
 private func collect(_ source: OpenAISource, text: String = "Hello there", key: String = "sk-test-KEY") async -> (Data, CloudError?) {
     var data = Data()
     do {
-        for try await chunk in source.stream(text: text, key: key, voice: "marin") { data.append(chunk) }
+        for try await chunk in source.stream(text: text, key: key, voice: "marin", speed: 1.0) { data.append(chunk) }
         return (data, nil)
     } catch let e as CloudError {
         return (data, e)
@@ -79,6 +86,38 @@ private func collect(_ source: OpenAISource, text: String = "Hello there", key: 
 }
 
 func realtimeChecks() async {
+    // Speed in the Realtime session.update, and probe marks around a delayed first audio chunk
+    do {
+        func speedOf(_ ev: [String]) -> Any? {
+            let u = (try? JSONSerialization.jsonObject(with: Data(ev[0].utf8))) as? [String: Any] ?? [:]
+            let s = u["session"] as? [String: Any] ?? [:]
+            let a = s["audio"] as? [String: Any] ?? [:]
+            return (a["output"] as? [String: Any])?["speed"]
+        }
+        checkTrue("normal speed sends no speed field", speedOf(RealtimeProtocol.clientEvents(text: "a", voice: "marin")) == nil)
+        checkTrue("1.0 sends no speed field", speedOf(RealtimeProtocol.clientEvents(text: "a", voice: "marin", speed: 1.0)) == nil)
+        check("1.25 is sent", speedOf(RealtimeProtocol.clientEvents(text: "a", voice: "marin", speed: 1.25)) as? Double, 1.25)
+        check("0.8 is sent", speedOf(RealtimeProtocol.clientEvents(text: "a", voice: "marin", speed: 0.8)) as? Double, 0.8)
+        check("too fast is clamped", speedOf(RealtimeProtocol.clientEvents(text: "a", voice: "marin", speed: 3.0)) as? Double, 1.25)
+        check("too slow is clamped", speedOf(RealtimeProtocol.clientEvents(text: "a", voice: "marin", speed: 0.1)) as? Double, 0.8)
+
+        let m = MockTransport(script: [audioEvent([1, 2]), doneOK])
+        m.firstDelayMs = 150
+        Probe.shared.reset()
+        var data = Data()
+        do {
+            for try await c in OpenAISource(transportFactory: { m }).stream(text: "Hello", key: "sk-test-KEY", voice: "marin", speed: 1.25) { data.append(c) }
+        } catch {}
+        check("audio arrived at 1.25x", data, Data([1, 2]))
+        let sent = m.sent.first ?? ""
+        checkTrue("session.update carried the speed", sent.contains("\"speed\":1.25"))
+        let names = Probe.shared.snapshot.map { $0.name }
+        check("probe marks in order", names, ["ws_open_returned", "events_sent", "first_audio_delta", "response_done"])
+        let firstMs = Probe.shared.snapshot.first { $0.name == "first_audio_delta" }?.ms ?? 0
+        checkTrue("probe sees the fake server delay", firstMs >= 100)
+        checkTrue("probe holds no text or key", !"\(Probe.shared.snapshot)".contains("Hello") && !"\(Probe.shared.snapshot)".contains("sk-"))
+    }
+
     // Client events: what is sent, in order, and that it is TTS-only
     do {
         let events = RealtimeProtocol.clientEvents(text: "Hello \"there\"", voice: "cedar")
